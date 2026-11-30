@@ -252,7 +252,7 @@ a.lnk{color:var(--accent)}
 <script src="exdb.js"></script>
 <script>
 "use strict";
-const APPV='15.11.2026 · 11';
+const APPV='30.11.2026 · 12';
 /* ---------- Helfer ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1046,17 +1046,89 @@ setInterval(tick,1000);
 const autoMeal=()=>{const h=new Date().getHours()+new Date().getMinutes()/60;return h<10.5?0:h<15?1:h<21?2:3};
 function recents(){const seen=new Set(),out=[];const mks=Object.keys(S.months).sort().reverse().slice(0,3);
   for(const mk of mks){const ds=S.months[mk].days;for(const dk of Object.keys(ds).sort().reverse())for(const e of(ds[dk].e||[]).slice().reverse()){if(!seen.has(e.n)){seen.add(e.n);out.push({n:e.n,k:e.k,p:e.p,c:e.c,f:e.f,fb:e.fb||0,pg:e.g,pn:'wie zuletzt'});if(out.length>=12)return out}}}return out}
+/* ---------- Lebensmittelsuche ---------- */
+const nrm=s=>s.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/(\w)-(?=\w)/g,'$1').replace(/[^a-z0-9%]+/g,' ').trim();
+/* Alltagsbegriffe → Begriffe im Bundeslebensmittelschlüssel */
+const SYN={ei:'huehnerei',eier:'huehnerei',spiegelei:'huehnerei gebraten',ruehrei:'ruehrei',eiweiss:'eiklar',eigelb:'eigelb',
+  nudeln:'teigwaren',nudel:'teigwaren',pasta:'teigwaren',spaghetti:'teigwaren',penne:'teigwaren',vollkornnudeln:'vollkornteigwaren',
+  huettenkaese:'koerniger frischkaese',cottage:'koerniger frischkaese',brokkoli:'broccoli',brokoli:'broccoli',brocoli:'broccoli',broccolli:'broccoli',putenfleisch:'pute',pute:'pute',putenbrust:'pute brust',
+  broetchen:'broetchen',semmel:'weizenbroetchen',schrippe:'weizenbroetchen',linsen:'linse',kichererbsen:'kichererbse',bohnen:'bohne',erbsen:'erbse',
+  haehnchenbrust:'haehnchen brust',huehnerbrust:'haehnchen brust',haehnchen:'haehnchen',huhn:'haehnchen',chicken:'haehnchen',
+  hack:'hackfleisch',rinderhack:'rind hackfleisch',hackfleisch:'hackfleisch',
+  schweinehack:'schwein hackfleisch',rindfleisch:'rind',schweinefleisch:'schwein',steak:'rind',
+  magerquark:'speisequark magerstufe',quark:'quark',kaese:'kaese',
+  haferflocken:'hafer flocken',oats:'hafer flocken',porridge:'hafer flocken',reis:'reis',basmati:'reis poliert',
+  toast:'toastbrot',kartoffeln:'kartoffel',pommes:'pommes',suesskartoffeln:'suesskartoffel',
+  erdnussmus:'erdnussbutter',paprika:'gemuesepaprika',moehren:'moehre',karotte:'moehre',karotten:'moehre',
+  hafermilch:'haferdrink',sojamilch:'sojadrink',mandelmilch:'mandeldrink',
+  mozarella:'mozzarella',parmesan:'parmesan'};
+/* typische Grundlebensmittel, die bei kurzen Suchen oben stehen sollen */
+const STAPLE=['vollmilch frisch 3 5 % fett pasteurisiert','milch fettarm frisch 1 5 % fett pasteurisiert','reis poliert roh','reis poliert gekocht',
+  'reis unpoliert roh','kartoffel geschaelt roh','kartoffel geschaelt gekocht','hafer flocken','huehnerei roh','huehnerei gekocht',
+  'joghurt mild mind 3 5 % fett','joghurt fettarm mind 1 5 % bis max 1 8 % fett','speisequark magerstufe magerquark 10 % fett i tr',
+  'butter mild gesaeuert','teigwaren eifrei roh','teigwaren eifrei gekocht','vollkornteigwaren eifrei roh','banane roh','apfel roh',
+  'haehnchen brustfilet roh','rind hackfleisch roh','lachs roh','thunfisch roh','tofu','broccoli roh','tomate roh','gurke roh',
+  'vollkornbrot','roggenmischbrot','weizentoastbrot buttertoastbrot','mandel suess','olivenoel','erdnussbutter erdnusscreme',
+  'koerniger frischkaese 10 % fett i tr','skyr frischkaese 10 % fett i tr','gouda 48 % fett i tr','spinat roh','moehre roh',
+  'gemuesepaprika rot roh','avocado roh','orange roh','heidelbeere roh','erdbeere roh','zwiebel roh','linse reif','linse rot reif','kichererbse reif',
+  'gouda mind 45 % fett i tr','hartkaese mind 45 % fett i tr','emmentaler mind 45 % fett i tr','mozzarella mind 45 % fett i tr','feta mind 45 % fett i tr',
+  'parmesan mind 30 % fett i tr','frischkaesezubereitung natur mind 60 % fett i tr','speisequark halbfettstufe 20 % fett i tr','weizenbroetchen',
+  'pute brust ohne haut roh','haferdrink ungesuesst','sojadrink ungesuesst','mandeldrink ungesuesst','reis gekocht','kartoffel ungeschaelt gekocht'];
+const STAPLES=new Set(STAPLE);
+/* Oberbegriffe, deren Sorten im BLS ohne den Oberbegriff im Namen stehen */
+const CAT={kaese:['gouda','emmentaler','edamer','mozzarella','feta','parmesan','hartkaese','tilsiter','camembert','brie','bergkaese','butterkaese'],
+  nuesse:['mandel','walnuss','haselnuss','cashewnuss','erdnuss','pistazie','paranuss','macadamianuss','pekannuss'],
+  beeren:['erdbeere','himbeere','heidelbeere','brombeere','johannisbeere'],fisch:['lachs','thunfisch','kabeljau','forelle','hering','makrele','seelachs','alaska']};
+CAT.nuss=CAT.nuesse;
+/* Zusätze, die auf ein zusammengesetztes oder speziell verarbeitetes Produkt hindeuten */
+const XTRA=['innereien','herz','leber','magen','niere','zunge','mit','gefuellt','sauce','sosse','suppe','auflauf','kuchen','beikost','geeignet','gesuesst','dressing','dip','creme','pudding','eis','riegel','schokolade','likoer','pulver','getrocknet','tiefgefroren','laktosefrei','glutenfrei','konserve','zubereitung','angereichert','paniert','frittiert','gebacken','ueberbacken','energiereduziert'];
+const STATE=['roh','gekocht','gebraten','gegrillt','geduenstet','gedaempft','geschmort','pochiert'];
+function lev(a,b,max){if(Math.abs(a.length-b.length)>max)return max+1;let p=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){const c=[i];let lo=i;for(let j=1;j<=b.length;j++){c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));
+    if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])c[j]=Math.min(c[j],p[j-2]+1);lo=Math.min(lo,c[j])}if(lo>max)return max+1;p=c}return p[b.length]}
+const stem=t=>t.length>5?t.replace(/(en|n|e|s)$/,''):t;
+/* einen Suchbegriff gegen die Wörter eines Namens prüfen; liefert Punkte oder -1 */
+function tokScore(t,ws,fz){let best=-1;const st=stem(t);
+  ws.forEach((w,i)=>{let s=-1;
+    if(w===t||w===st)s=40;
+    else if(w.endsWith(t)&&t.length>=3)s=26;          /* Vollmilch, Roggenbrot: Grundwort am Ende */
+    else if(w.startsWith(t)||w.startsWith(st))s=w.length-t.length<=2?34:16;
+    else if(t.length>=4&&w.includes(t))s=6;
+    else if(fz&&t.length>=5&&w.length>=4){const m=t.length>=8?2:1,cmp=w.length>t.length+m?w.slice(0,t.length):w;if(lev(t,cmp,m)<=m)s=cmp===w?22:10}
+    if(s>=0&&i===0)s+=14;                             /* im BLS steht das Lebensmittel vorne */
+    if(s>best)best=s});
+  return best}
+let FREQ=null;
+function foodFreq(){if(FREQ)return FREQ;FREQ={};
+  Object.keys(S.months).forEach(mk=>{const ds=S.months[mk].days||{};Object.keys(ds).forEach(dk=>(ds[dk].e||[]).forEach(e=>{FREQ[e.n]=(FREQ[e.n]||0)+1}))});return FREQ}
+function rankFoods(q,list,fz){
+  let qn=nrm(q);if(!qn)return[];
+  let tk=qn.split(' ');
+  tk=[].concat(...tk.map(t=>(SYN[t]||t).split(' ')));
+  tk=tk.filter((t,i)=>tk.indexOf(t)===i);
+  const wantX=XTRA.filter(x=>tk.includes(x)),wantState=tk.some(t=>STATE.includes(t)),fr=foodFreq(),out=[];
+  for(const f of list){
+    const fn=f.nn||(f.nn=nrm(f.n)),ws=f.ws||(f.ws=fn.split(' '));
+    let s=0,ok=true;
+    for(const t of tk){const v=tokScore(t,ws,fz);if(v<0){ok=false;break}s+=v}
+    if(!ok){const sq=tk.join('');if(sq.length>=5&&ws.join('').includes(sq))s=20;
+      else if(tk.length===1&&CAT[tk[0]]&&CAT[tk[0]].includes(ws[0]))s=48;else continue}
+    if(STAPLES.has(fn))s+=30;
+    if(!wantState&&ws.includes('roh'))s+=8;
+    XTRA.forEach(x=>{if(ws.includes(x)&&!wantX.includes(x))s-=x==='mit'?22:10});
+    s-=Math.max(0,ws.length-tk.length)*2.5;
+    s+=Math.min(50,(fr[f.n]||0)*10);
+    if(f.own)s+=25;
+    out.push({f,s})}
+  out.sort((a,b)=>b.s-a.s||a.f.n.length-b.f.n.length);
+  if(!fz&&out.length<5){const more=rankFoods(q,list,1);return out.map(x=>x.f).concat(more.filter(f=>!out.some(x=>x.f===f)))}
+  return out.map(x=>x.f)}
 function search(q){
-  if(/^\s*(ei|eier)\s*$/i.test(q))q='Hühnerei';
-  const tk=q.toLowerCase().split(/\s+/).filter(Boolean);
-  if(!tk.length)return{title:'Zuletzt gegessen',list:recents()};
-  const m=f=>tk.every(t=>f.n.toLowerCase().includes(t));
-  const own=S.foods.items.filter(m).map(f=>Object.assign({own:1},f));
-  if(!BLS.length)return{title:'Treffer',list:[...own,...FOODS.filter(m)].slice(0,40)};
-  const sq=q.toLowerCase().replace(/[\s,]+/g,''),hit=BLS.filter(f=>tk.every(t=>f.lo.includes(t))||f.sq.includes(sq));
-  const sc=f=>(f.lo.startsWith(tk[0])||f.sq.startsWith(sq)?0:1000)+f.n.length;
-  hit.sort((a,b)=>sc(a)-sc(b));
-  return{title:hit.length>40?'Treffer (die ersten 40 von '+hit.length+', Suche verfeinern)':'Treffer',list:[...own,...hit.slice(0,40)]};
+  if(!nrm(q))return{title:'Zuletzt gegessen',list:recents()};
+  const own=rankFoods(q,S.foods.items.map(f=>Object.assign({own:1},f)));
+  if(!BLS.length)return{title:'Treffer',list:[...own,...rankFoods(q,FOODS)].slice(0,40)};
+  const hit=rankFoods(q,BLS);
+  return{title:hit.length>40?'Beste Treffer ('+hit.length+' insgesamt, Suche verfeinern)':'Treffer',list:[...own.slice(0,8),...hit.slice(0,40)]};
 }
 const MEALS_S=['Frühstück','Mittag','Abend','Snacks'];
 const mealSeg=cur=>`<div class="chips seg" role="group" aria-label="Mahlzeit wählen">${MEALS_S.map((m,i)=>`<button class="${i===cur?'on':''}" data-a="meal" data-v="${i}" aria-pressed="${i===cur}">${m}</button>`).join('')}</div>`;
@@ -1084,7 +1156,7 @@ function drawAmt(){const a=ui.amt,f=a.food;
   amtPrev();
 }
 function amtPrev(){const a=ui.amt,x=tot([Object.assign({},a.food,{g:a.g||0})]);$('#amtP').innerHTML=`<div class="stat"><b class="num">${f0(x.k)}</b><span>kcal</span></div><div class="stat"><b class="num">${f1(x.p)} g</b><span>Protein</span></div><div class="stat"><b class="num">${f0(x.c)} / ${f0(x.f)}</b><span>KH / Fett in g</span></div>`}
-function addEntry(f,g,m,ds){const d=day(ds,1);d.e.push({n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,g,m});saveDay(ds)}
+function addEntry(f,g,m,ds){FREQ=null;const d=day(ds,1);d.e.push({n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,g,m});saveDay(ds)}
 function drawCustom(pre){const p=pre||{},v=x=>x==null?'':String(x).replace('.',',');ui.cf={code:p.code||null};
   openSheet(`<div class="chead"><h2>${p.code?'Produkt anlegen':'Eigenes Lebensmittel'}</h2><button class="navbtn" data-a="close">Abbrechen</button></div>
   ${p.code?`<p class="small muted num">Barcode ${esc(p.code)}. Beim nächsten Scan wird das Produkt sofort erkannt.</p>`:''}
@@ -1416,7 +1488,7 @@ const C={
   exsel:el=>{ui.exSel=el.value;render()}
 };
 const I={
-  q:el=>drawRes(el.value),
+  q:el=>{clearTimeout(ui.qT);ui.qT=setTimeout(()=>drawRes(el.value),120)},
   cdf:el=>{const c=ui.cd,k=el.dataset.k;if(k==='name')c.name=el.value;else c[k]=num(el.value);if(k==='min'&&c.t<CARDIO.length){const e=cardioKcal(CARDIO[c.t][1],c.min||0);$('#cdK').placeholder=f0(e);$('#cdH').textContent='Geschätzt: '+f0(e)+' kcal zusätzlich zum Ruheumsatz. Hast du einen Wert von Uhr oder Gerät, trag ihn rechts ein.'}},
   amtg:el=>{ui.amt.g=num(el.value)||0;amtPrev()},
   finp:el=>{const v=num(el.value);ui.fs[el.dataset.k]=v==null?null:el.dataset.k==='r'?Math.round(v):v},
