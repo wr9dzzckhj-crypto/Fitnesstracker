@@ -266,7 +266,7 @@ a.lnk{color:var(--accent)}
 <script src="exdb.js"></script>
 <script>
 "use strict";
-const APPV='30.11.2026 · 12';
+const APPV='14.12.2026 · 13';
 /* ---------- Helfer ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1177,7 +1177,7 @@ function drawAdd(){
   openSheet(`<div class="chead"><h2>Essen eintragen</h2><button class="navbtn" data-a="close">Abbrechen</button></div>
   ${mealSeg(ui.meal)}
   <input id="q" type="search" placeholder="Lebensmittel suchen" data-i="q" autocomplete="off">
-  <div class="chips"><button data-a="scan">Barcode scannen</button><button data-a="custom">Eigenes Lebensmittel</button></div>
+  <div class="chips"><button data-a="scan">Barcode scannen</button><button data-a="custom">Eigenes Lebensmittel</button><button data-a="imp">Aus Foto-Chat einfügen</button></div>
   <div id="res"></div><p class="hint">Grundlebensmittel: Bundeslebensmittelschlüssel 4.0 (Max Rubner-Institut, 2025). Markenprodukte: © Open Food Facts contributors, von Nutzern gepflegt.</p>`);
   drawRes('');
 }
@@ -1198,6 +1198,36 @@ function drawAmt(){const a=ui.amt,f=a.food;
 }
 function amtPrev(){const a=ui.amt,x=tot([Object.assign({},a.food,{g:a.g||0})]);$('#amtP').innerHTML=`<div class="stat"><b class="num">${f0(x.k)}</b><span>kcal</span></div><div class="stat"><b class="num">${f1(x.p)} g</b><span>Protein</span></div><div class="stat"><b class="num">${f0(x.c)} / ${f0(x.f)}</b><span>KH / Fett in g</span></div>`}
 function addEntry(f,g,m,ds){FREQ=null;const d=day(ds,1);d.e.push({n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,g,m});saveDay(ds)}
+/* ---------- Import aus dem Foto-Chat mit Claude ---------- */
+/* Format: {"logbuch":1,"datum":"JJJJ-MM-TT","mahlzeit":"Abendessen","eintraege":[{"n":"Name","g":Gramm,"k":kcal,"p":Protein,"c":KH,"f":Fett,"fb":Ballaststoffe}]}
+   Nährwerte pro 100 g, wie überall in der App. Auch eine Liste solcher Blöcke ist erlaubt. */
+function parseImp(txt){
+  txt=String(txt||'').replace(/[“”„]/g,'"').trim();const a=txt.search(/[\[{]/),b=Math.max(txt.lastIndexOf('}'),txt.lastIndexOf(']'));
+  if(a<0||b<a)throw new Error('Im Text ist kein Import-Block zu finden.');
+  let d;try{d=JSON.parse(txt.slice(a,b+1))}catch(e){throw new Error('Der Block ist unvollständig. Kopier ihn noch einmal komplett.')}
+  const blocks=Array.isArray(d)?d:[d],out=[],num=(v,mx)=>{const x=+String(v??0).replace(',','.');return isFinite(x)?clamp(x,0,mx):0};
+  for(const bl of blocks){if(!bl||!Array.isArray(bl.eintraege))continue;
+    const ds=/^\d{4}-\d{2}-\d{2}$/.test(bl.datum||'')?bl.datum:null;
+    let m=bl.mahlzeit;if(typeof m==='string'){const i=MEALS.findIndex(x=>x.toLowerCase()===m.trim().toLowerCase());m=i>=0?i:MEALS_S.findIndex(x=>x.toLowerCase()===m.trim().toLowerCase())}
+    m=Number.isInteger(m)&&m>=0&&m<4?m:null;
+    for(const e of bl.eintraege){const n=String(e&&e.n||'').trim().slice(0,90),g=Math.round(num(e.g,5000));if(!n||!(g>0))continue;
+      out.push({n,g,k:Math.round(num(e.k,900)),p:+num(e.p,100).toFixed(1),c:+num(e.c,100).toFixed(1),f:+num(e.f,100).toFixed(1),fb:+num(e.fb,100).toFixed(1),ds,m,on:true})}}
+  if(!out.length)throw new Error('Der Block enthält keine Lebensmittel mit Menge.');
+  return out}
+function drawImp(err){
+  openSheet(`<div class="chead"><h2>Aus Foto-Chat einfügen</h2><button class="navbtn" data-a="backadd">Zurück</button></div>
+  <p class="small muted">Schick Claude ein Foto deines Essens und kopier den Import-Block aus der Antwort. Dann hier einfügen.</p>
+  <button class="btn primary" data-a="imppaste">Aus Zwischenablage einfügen</button>
+  <label>Oder hier hineinkopieren<textarea id="impT" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{"logbuch":1, …}'></textarea></label>
+  ${err?`<p class="small warnT">${esc(err)}</p>`:''}<button class="btn" data-a="impread">Prüfen</button>`)}
+function impLoad(txt){try{const it=parseImp(txt);ui.imp={it,m:it[0].m??ui.meal,ds:it[0].ds||ui.date};drawImpPrev()}catch(e){drawImp(e.message);const t=$('#impT');if(t)t.value=txt}}
+function drawImpPrev(){const I=ui.imp,on=I.it.filter(e=>e.on),t=tot(on),multi=new Set(I.it.map(e=>e.ds||'')).size>1;
+  openSheet(`<div class="chead"><h2>Import prüfen</h2><button class="navbtn" data-a="imp">Zurück</button></div>
+  <p class="small muted">${multi?'Mehrere Tage im Block, jeder Eintrag landet an seinem Datum.':'Datum: '+esc(dlabel(I.ds))}. Tipp auf einen Eintrag, um ihn auszulassen. Mengen kannst du danach wie gewohnt ändern.</p>
+  <div><p class="small muted" style="margin-bottom:6px">Mahlzeit</p><div class="chips seg" role="group" aria-label="Mahlzeit wählen">${MEALS_S.map((m,i)=>`<button class="${i===I.m?'on':''}" data-a="impmeal" data-v="${i}" aria-pressed="${i===I.m}">${m}</button>`).join('')}</div></div>
+  <div class="list">${I.it.map((e,i)=>{const x=tot([e]);return`<button class="item" data-a="imptog" data-i="${i}" aria-pressed="${e.on}" style="${e.on?'':'opacity:.4'}"><span class="t"><b>${e.on?'✓ ':''}${esc(e.n)} · <span class="num">${fw(e.g)} g</span></b><span class="num">${f0(x.k)} kcal · P ${f1(x.p)} · KH ${f1(x.c)} · F ${f1(x.f)}</span></span></button>`}).join('')}</div>
+  <div class="stats"><div class="stat"><b class="num">${f0(t.k)}</b><span>kcal</span></div><div class="stat"><b class="num">${f1(t.p)} g</b><span>Protein</span></div><div class="stat"><b class="num">${f0(t.c)} / ${f0(t.f)}</b><span>KH / Fett in g</span></div></div>
+  <button class="btn primary" data-a="impsave">${on.length===1?'1 Eintrag':on.length+' Einträge'} übernehmen</button>`)}
 function drawCustom(pre){const p=pre||{},v=x=>x==null?'':String(x).replace('.',',');ui.cf={code:p.code||null};
   openSheet(`<div class="chead"><h2>${p.code?'Produkt anlegen':'Eigenes Lebensmittel'}</h2><button class="navbtn" data-a="close">Abbrechen</button></div>
   ${p.code?`<p class="small muted num">Barcode ${esc(p.code)}. Beim nächsten Scan wird das Produkt sofort erkannt.</p>`:''}
@@ -1388,6 +1418,14 @@ const A={
   water:el=>{const d=day(today(),1);d.water=Math.max(0,(d.water||0)+ +el.dataset.v);saveDay(today());render()},
   addfood:el=>{ui.meal=el.dataset.m==='auto'?autoMeal():+el.dataset.m;if(ui.tab==='heute')ui.date=today();drawAdd()},
   meal:el=>{const v=+el.dataset.v;if(el.closest('#sheetIn').querySelector('#amtG')&&ui.amt)ui.amt.m=v;else ui.meal=v;el.parentNode.querySelectorAll('button').forEach(b=>{const on=b===el;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)})},
+  imp:()=>drawImp(),
+  imppaste:async()=>{let t='';try{t=await navigator.clipboard.readText()}catch(e){}if(!t){toast('Kein Zugriff auf die Zwischenablage. Füg den Block ins Textfeld ein.');return}impLoad(t)},
+  impread:()=>impLoad($('#impT').value),
+  impmeal:el=>{ui.imp.m=+el.dataset.v;drawImpPrev()},
+  imptog:el=>{const e=ui.imp.it[+el.dataset.i];e.on=!e.on;drawImpPrev()},
+  impsave:()=>{const I=ui.imp,on=I.it.filter(e=>e.on);if(!on.length)return toast('Kein Eintrag ausgewählt.');
+    const multi=new Set(I.it.map(e=>e.ds||'')).size>1;on.forEach(e=>addEntry(e,e.g,I.m,multi?(e.ds||I.ds):I.ds));
+    ui.imp=null;closeSheet();render();toast(on.length===1?'1 Eintrag übernommen.':on.length+' Einträge übernommen.')},
   backadd:()=>{if(ui.ctl){const c=ui.ctl;ui.ctl=null;c.abort()}drawAdd()},
   pickfood:el=>{const f=ui.res[+el.dataset.i];if(f.off&&!f.own){ui.off=f;return drawOff()}ui.amt={food:f,g:f.pg||100,m:ui.meal};drawAmt()},
   scan:()=>startScan(),
