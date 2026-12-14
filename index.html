@@ -266,7 +266,7 @@ a.lnk{color:var(--accent)}
 <script src="exdb.js"></script>
 <script>
 "use strict";
-const APPV='14.12.2026 · 13';
+const APPV='14.12.2026 · 14';
 /* ---------- Helfer ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -893,6 +893,7 @@ function vFood(){
     if(es.length)h+=`<div class="list">`+es.map(({e,ix})=>{const x=tot([e]);return`<button class="item" data-a="editentry" data-ix="${ix}"><span class="t"><b>${esc(e.n)}</b><span class="num">${f0(e.g)} g · P ${f0(x.p)} · KH ${f0(x.c)} · F ${f0(x.f)}</span></span><span class="v num">${f0(x.k)}</span></button>`}).join('')+`</div>`;
     h+=`</section>`;
   });
+  h+=recipeCard();
   h+=actCard(ds);
   const ws=weekStart(ds),logged=WD.map((_,i)=>day(addD(ws,i))).filter(x=>x&&tot(x.e).k>0).map(x=>tot(x.e));
   h+=`<section class="card"><div class="chead"><h3>Woche ab ${dshort(ws)}</h3>${tg?'<span class="small muted">Linie: Ziel</span>':''}</div>${weekChart(ds)}`;
@@ -1177,7 +1178,7 @@ function drawAdd(){
   openSheet(`<div class="chead"><h2>Essen eintragen</h2><button class="navbtn" data-a="close">Abbrechen</button></div>
   ${mealSeg(ui.meal)}
   <input id="q" type="search" placeholder="Lebensmittel suchen" data-i="q" autocomplete="off">
-  <div class="chips"><button data-a="scan">Barcode scannen</button><button data-a="custom">Eigenes Lebensmittel</button><button data-a="imp">Aus Foto-Chat einfügen</button></div>
+  <div class="chips"><button data-a="scan">Barcode scannen</button><button data-a="custom">Eigenes Lebensmittel</button><button data-a="imp">Aus Foto-Chat einfügen</button><button data-a="rnew">Rezept anlegen</button></div>
   <div id="res"></div><p class="hint">Grundlebensmittel: Bundeslebensmittelschlüssel 4.0 (Max Rubner-Institut, 2025). Markenprodukte: © Open Food Facts contributors, von Nutzern gepflegt.</p>`);
   drawRes('');
 }
@@ -1220,7 +1221,7 @@ function drawImp(err){
   <button class="btn primary" data-a="imppaste">Aus Zwischenablage einfügen</button>
   <label>Oder hier hineinkopieren<textarea id="impT" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder='{"logbuch":1, …}'></textarea></label>
   ${err?`<p class="small warnT">${esc(err)}</p>`:''}<button class="btn" data-a="impread">Prüfen</button>`)}
-function impLoad(txt){try{const it=parseImp(txt);ui.imp={it,m:it[0].m??ui.meal,ds:it[0].ds||ui.date};drawImpPrev()}catch(e){drawImp(e.message);const t=$('#impT');if(t)t.value=txt}}
+function impLoad(txt){try{if(impRecipe(txt))return;const it=parseImp(txt);ui.imp={it,m:it[0].m??ui.meal,ds:it[0].ds||ui.date};drawImpPrev()}catch(e){drawImp(e.message);const t=$('#impT');if(t)t.value=txt}}
 function drawImpPrev(){const I=ui.imp,on=I.it.filter(e=>e.on),t=tot(on),multi=new Set(I.it.map(e=>e.ds||'')).size>1;
   openSheet(`<div class="chead"><h2>Import prüfen</h2><button class="navbtn" data-a="imp">Zurück</button></div>
   <p class="small muted">${multi?'Mehrere Tage im Block, jeder Eintrag landet an seinem Datum.':'Datum: '+esc(dlabel(I.ds))}. Tipp auf einen Eintrag, um ihn auszulassen. Mengen kannst du danach wie gewohnt ändern.</p>
@@ -1234,6 +1235,42 @@ function drawCustom(pre){const p=pre||{},v=x=>x==null?'':String(x).replace('.','
   <label>Name<input id="cN" autocomplete="off" value="${esc(p.n||'')}"></label><p class="small muted">Angaben pro 100 g oder 100 ml, wie auf der Verpackung.</p>
   <div class="grid2"><label>Kalorien (kcal)<input id="cK" inputmode="decimal" value="${v(p.k)}"></label><label>Protein (g)<input id="cP" inputmode="decimal" value="${v(p.p)}"></label><label>Kohlenhydrate (g)<input id="cC" inputmode="decimal" value="${v(p.c)}"></label><label>Fett (g)<input id="cF" inputmode="decimal" value="${v(p.f)}"></label><label>Ballaststoffe (g)<input id="cB" inputmode="decimal" value="${v(p.fb)}"></label><label>Übliche Portion (g)<input id="cG" inputmode="decimal" value="${v(p.pg)}"></label></div>
   <button class="btn primary" data-a="customsave">Speichern und eintragen</button>`)}
+
+/* ---------- Rezepte ---------- */
+/* Ein Rezept ist ein eigenes Lebensmittel mit Zutatenliste r:{ing,por,cw}. Nährwerte pro 100 g aus der Summe der Zutaten,
+   bezogen auf das Gewicht nach dem Kochen (cw), sonst auf die Summe der Zutaten. Eine Portion = Gesamtgewicht / Portionen. */
+const recipes=()=>S.foods.items.filter(f=>f.r).sort((a,b)=>a.n.localeCompare(b.n,'de'));
+function recipeCalc(rc){const t=tot(rc.ing),raw=rc.ing.reduce((a,e)=>a+(e.g||0),0),w=rc.cw>0?rc.cw:raw,por=Math.max(1,Math.round(rc.por||1)),m=w>0?100/w:0;
+  return{t,raw,w,por,pg:w/por,k:Math.round(t.k*m),p:+(t.p*m).toFixed(1),c:+(t.c*m).toFixed(1),f:+(t.f*m).toFixed(1),fb:+(t.fb*m).toFixed(1)}}
+function recipeCard(){const r=recipes();
+  return`<section class="card"><div class="chead"><h3>Rezepte</h3><button class="add" data-a="rnew" aria-label="Neues Rezept">+</button></div>${r.length?`<div class="list">${r.map(f=>`<button class="item" data-a="redit" data-n="${esc(f.n)}"><span class="t"><b>${esc(f.n)}</b><span class="num">${f.r.ing.length} Zutaten · ${fw(f.r.por)} ${f.r.por==1?'Portion':'Portionen'} à ${f0(f.pg)} g</span></span><span class="v num">${f0(f.k*f.pg/100)}</span></button>`).join('')}</div><p class="hint">kcal pro Portion. Rezepte findest du beim Eintragen über die Suche.</p>`:`<p class="small muted">Leg Gerichte an, die du öfter kochst. Danach trägst du sie mit einem Tipp als Portion ein.</p>`}</section>`}
+function drawRecipe(){const rc=ui.rc,v=x=>x?String(x).replace('.',','):'';
+  openSheet(`<div class="chead"><h2>${rc.id?'Rezept bearbeiten':'Neues Rezept'}</h2><button class="navbtn" data-a="close">Abbrechen</button></div>
+  <label>Name<input autocomplete="off" value="${esc(rc.n)}" data-i="rcf" data-k="n" placeholder="z. B. Chili con Carne"></label>
+  <div class="grid2"><label>Portionen<input inputmode="numeric" value="${v(rc.por)}" data-i="rcf" data-k="por"></label><label>Gewicht fertig (g)<input inputmode="numeric" value="${v(rc.cw)}" data-i="rcf" data-k="cw" placeholder="optional"></label></div>
+  <p class="small muted">Wiegst du den fertigen Topf, werden die Werte genauer, weil beim Kochen Wasser verdampft oder Nudeln und Reis Wasser aufnehmen. Topfgewicht abziehen.</p>
+  <h3>Zutaten</h3>${rc.ing.length?`<div class="list">${rc.ing.map((e,i)=>`<div class="item"><span class="t"><b>${esc(e.n)}</b><span class="num" id="rcI${i}"></span></span><input style="width:84px;min-height:38px;text-align:right" inputmode="decimal" aria-label="${esc(e.n)}: Menge in g" value="${fw(e.g)}" data-i="rcg" data-j="${i}"><button class="navbtn" data-a="rdelz" data-j="${i}" aria-label="${esc(e.n)} entfernen">✕</button></div>`).join('')}</div>`:'<p class="small muted">Noch keine Zutaten. Mengen roh bzw. wie gekauft eintragen.</p>'}
+  <button class="btn" data-a="rzutat">Zutat hinzufügen</button>
+  <div class="stats" id="rcS"></div>
+  <div class="row"><button class="btn primary wide" data-a="rsave">Speichern</button>${rc.id?'<button class="btn danger" data-a="rdel">Löschen</button>':''}</div>
+  ${rc.id?'<button class="btn" data-a="ruse">Speichern und eintragen</button>':''}`);
+  recipePrev()}
+function recipePrev(){const rc=ui.rc,x=recipeCalc(rc),el=$('#rcS');if(!el)return;
+  rc.ing.forEach((e,i)=>{const t=tot([e]),s=$('#rcI'+i);if(s)s.textContent=f0(t.k)+' kcal · P '+f1(t.p)})
+  el.innerHTML=rc.ing.length?`<div class="stat"><b class="num">${f0(x.t.k/x.por)}</b><span>kcal pro Portion</span></div><div class="stat"><b class="num">${f1(x.t.p/x.por)} g</b><span>Protein pro Portion</span></div><div class="stat"><b class="num">${f0(x.pg)} g</b><span>pro Portion${rc.cw>0?'':' (roh)'}</span></div>`:''}
+function drawRzutat(){openSheet(`<div class="chead"><h2>Zutat hinzufügen</h2><button class="navbtn" data-a="rback">Zurück</button></div>
+  <input type="search" placeholder="Lebensmittel suchen" data-i="rq" autocomplete="off"><div id="rres"></div>`);drawRres('')}
+function drawRres(q){const r=search(q);ui.rres=r.list.filter(f=>!(ui.rc.id&&f.n===ui.rc.id));
+  $('#rres').innerHTML=ui.rres.length?`<p class="small muted">${r.title}</p><div class="list">`+ui.rres.map((f,i)=>resRow(f,i).replace('data-a="pickfood"','data-a="rpick"')).join('')+`</div>`:`<p class="small muted">${q?'Nichts gefunden. Leg die Zutat bei Bedarf als eigenes Lebensmittel an.':'Such nach einer Zutat.'}</p>`}
+function recipeSave(){const rc=ui.rc,n=(rc.n||'').trim();if(!n){toast('Gib dem Rezept einen Namen.');return null}if(!rc.ing.length){toast('Füg mindestens eine Zutat hinzu.');return null}
+  if(rc.ing.some(e=>!(e.g>0))){toast('Jede Zutat braucht eine Menge.');return null}
+  if(S.foods.items.some(f=>f.n===n&&f.n!==rc.id)){toast('Es gibt schon ein Lebensmittel mit diesem Namen.');return null}
+  const x=recipeCalc(rc);if(rc.id&&rc.id!==n)S.foods.items=S.foods.items.filter(f=>f.n!==rc.id);
+  FREQ=null;return keepFood({n,k:x.k,p:x.p,c:x.c,f:x.f,fb:x.fb,pg:Math.round(x.pg),pn:'Portion',r:{ing:rc.ing.map(e=>({n:e.n,k:e.k,p:e.p,c:e.c,f:e.f,fb:e.fb||0,g:e.g})),por:x.por,cw:rc.cw>0?Math.round(rc.cw):0}})}
+/* Rezept aus dem Foto-Chat: Block mit "rezept":{"name","portionen","gewicht_gekocht"}, Zutaten in "eintraege" */
+function impRecipe(txt){let d;try{const t=String(txt||'').replace(/[“”„]/g,'"'),a=t.indexOf('{'),b=t.lastIndexOf('}');d=JSON.parse(t.slice(a,b+1))}catch(e){return false}
+  if(!d||!d.rezept)return false;const ing=parseImp(JSON.stringify({eintraege:d.eintraege})).map(({n,g,k,p,c,f,fb})=>({n,g,k,p,c,f,fb}));
+  ui.rc={id:null,n:String(d.rezept.name||'').slice(0,90),por:Math.max(1,Math.round(+d.rezept.portionen||1)),cw:Math.round(+d.rezept.gewicht_gekocht||0),ing};drawRecipe();return true}
 
 /* ---------- Barcode und Open Food Facts ---------- */
 const OFF='https://world.openfoodfacts.org',OFFF='code,product_name,product_name_de,brands,quantity,serving_quantity,nutriments';
@@ -1296,7 +1333,7 @@ function drawOff(){const f=ui.off;
   <p class="small muted">Die Angaben stammen von Nutzern. Vergleich sie beim ersten Mal kurz mit der Verpackung.</p>
   <div class="row"><button class="btn primary wide" data-a="offuse">Übernehmen</button><button class="btn wide" data-a="offfix">Werte korrigieren</button></div>
   ${offLink(f.code)}<p class="hint">© Open Food Facts contributors, Open Database License</p>`)}
-function keepFood(f){const c={n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,pg:f.pg||100,pn:f.pn||'Portion'};if(f.code)c.code=f.code;
+function keepFood(f){const c={n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,pg:f.pg||100,pn:f.pn||'Portion'};if(f.code)c.code=f.code;if(f.r)c.r=f.r;
   S.foods.items=S.foods.items.filter(x=>x.n!==c.n&&!(c.code&&x.code===c.code));S.foods.items.push(c);Store.save('foods');return c}
 
 /* ---------- Pläne ---------- */
@@ -1418,6 +1455,15 @@ const A={
   water:el=>{const d=day(today(),1);d.water=Math.max(0,(d.water||0)+ +el.dataset.v);saveDay(today());render()},
   addfood:el=>{ui.meal=el.dataset.m==='auto'?autoMeal():+el.dataset.m;if(ui.tab==='heute')ui.date=today();drawAdd()},
   meal:el=>{const v=+el.dataset.v;if(el.closest('#sheetIn').querySelector('#amtG')&&ui.amt)ui.amt.m=v;else ui.meal=v;el.parentNode.querySelectorAll('button').forEach(b=>{const on=b===el;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)})},
+  rnew:()=>{ui.rc={id:null,n:'',por:4,cw:0,ing:[]};drawRecipe()},
+  redit:el=>{const f=S.foods.items.find(x=>x.n===el.dataset.n);if(!f||!f.r)return;ui.rc={id:f.n,n:f.n,por:f.r.por,cw:f.r.cw||0,ing:f.r.ing.map(e=>Object.assign({},e))};drawRecipe()},
+  rzutat:()=>drawRzutat(),
+  rback:()=>drawRecipe(),
+  rpick:el=>{const f=ui.rres[+el.dataset.i];ui.rc.ing.push({n:f.n,k:f.k,p:f.p,c:f.c,f:f.f,fb:f.fb||0,g:f.pg&&f.pg!==100?f.pg:100});drawRecipe()},
+  rdelz:el=>{ui.rc.ing.splice(+el.dataset.j,1);drawRecipe()},
+  rsave:()=>{if(recipeSave()){closeSheet();render();toast('Rezept gespeichert.')}},
+  ruse:()=>{const f=recipeSave();if(!f)return;ui.meal=autoMeal();if(ui.tab==='heute')ui.date=today();ui.amt={food:f,g:f.pg,m:ui.meal};drawAmt()},
+  rdel:()=>{if(!confirm('Rezept „'+ui.rc.id+'“ löschen? Bereits eingetragene Mahlzeiten bleiben erhalten.'))return;S.foods.items=S.foods.items.filter(f=>f.n!==ui.rc.id);Store.save('foods');FREQ=null;closeSheet();render()},
   imp:()=>drawImp(),
   imppaste:async()=>{let t='';try{t=await navigator.clipboard.readText()}catch(e){}if(!t){toast('Kein Zugriff auf die Zwischenablage. Füg den Block ins Textfeld ein.');return}impLoad(t)},
   impread:()=>impLoad($('#impT').value),
@@ -1569,6 +1615,9 @@ const C={
   exsel:el=>{ui.exSel=el.value;render()}
 };
 const I={
+  rq:el=>{clearTimeout(ui.qT);ui.qT=setTimeout(()=>drawRres(el.value),120)},
+  rcf:el=>{const k=el.dataset.k;ui.rc[k]=k==='n'?el.value:(num(el.value)||0);recipePrev()},
+  rcg:el=>{ui.rc.ing[+el.dataset.j].g=num(el.value)||0;recipePrev()},
   q:el=>{clearTimeout(ui.qT);ui.qT=setTimeout(()=>drawRes(el.value),120)},
   cdf:el=>{const c=ui.cd,k=el.dataset.k;if(k==='name')c.name=el.value;else c[k]=num(el.value);if(k==='min'&&c.t<CARDIO.length){const e=cardioKcal(CARDIO[c.t][1],c.min||0);$('#cdK').placeholder=f0(e);$('#cdH').textContent='Geschätzt: '+f0(e)+' kcal zusätzlich zum Ruheumsatz. Hast du einen Wert von Uhr oder Gerät, trag ihn rechts ein.'}},
   amtg:el=>{ui.amt.g=num(el.value)||0;amtPrev()},
